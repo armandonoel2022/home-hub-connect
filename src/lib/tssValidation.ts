@@ -22,8 +22,14 @@ export interface TssValidationSnapshot {
   salaries: Record<string, number>;
 }
 
+/** Cédula dominicana = 11 dígitos. Excel/TSS pierde ceros a la izquierda
+ *  (00111551818 → 111551818) y el servidor puede usar 000-0000000-0. */
 export function normalizeCedulaKey(v?: string | null): string {
-  return String(v || "").replace(/\D/g, "");
+  let raw = String(v ?? "").trim();
+  if (/^\d+\.0+$/.test(raw)) raw = raw.replace(/\.0+$/, "");
+  const d = raw.replace(/\D/g, "");
+  if (!d) return "";
+  return d.length < 11 ? d.padStart(11, "0") : d;
 }
 
 export function normalizeNameKey(v?: string | null): string {

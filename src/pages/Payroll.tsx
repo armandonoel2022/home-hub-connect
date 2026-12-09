@@ -1,3 +1,4 @@
+import { normalizeCedulaKey } from "@/lib/tssValidation";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import AppLayout from "@/components/AppLayout";
@@ -76,7 +77,7 @@ function computeExtras(e: Employee, extras: PayrollExtra[], grossMonthly: number
   };
 }
 
-function normalizeCedula(c?: string) { return String(c || "").replace(/\D/g, ""); }
+function normalizeCedula(c?: string) { return normalizeCedulaKey(c); }
 function normalizeName(n?: string) {
   return String(n || "").toLowerCase()
     .normalize("NFD").replace(/[\u0300-\u036f]/g, "")

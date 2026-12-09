@@ -1,3 +1,4 @@
+import { normalizeCedulaKey } from "./tssValidation";
 /**
  * Parser para archivos TSS descargados del portal de la Tesorería (SUIR).
  *
@@ -110,7 +111,7 @@ function rowsFromMatrix(matrix: string[][]): TssParsed {
   for (let r = headerIdx + 1; r < matrix.length; r++) {
     const cells = matrix[r];
     if (!cells || cells.length < 2) continue;
-    const cedula = String(at(cells, iCed)).replace(/\D/g, "");
+    const cedula = normalizeCedulaKey(String(at(cells, iCed)));
     const nombre = String(at(cells, iNom)).trim();
     if (!cedula && !nombre) continue;
     if (normHeader(nombre) === "NOMBRES") continue; // encabezado repetido
