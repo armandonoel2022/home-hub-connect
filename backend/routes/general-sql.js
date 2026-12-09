@@ -360,12 +360,26 @@ router.get('/employees', auth, guard, async (req, res) => {
 });
 
 // ─── Empleados ACTIVOS en GENERAL (Empleado.Estatus = 0, no eliminados) ───
-// Fuente viva para la pantalla "Empleados activos" del directorio de RRHH.
+// Con ?desde=YYYY-MM-DD&hasta=YYYY-MM-DD devuelve quienes trabajaron al menos
+// un día del período, incluidos los que salieron durante ese mes o después.
 router.get('/employees-active', auth, guard, async (req, res) => {
   const verSalarios = hasFullPayroll(req);
+  const desde = String(req.query.desde || '');
+  const hasta = String(req.query.hasta || '');
+  const isoDate = /^\d{4}-\d{2}-\d{2}$/;
+  if ((desde || hasta) && (!isoDate.test(desde) || !isoDate.test(hasta) || desde >= hasta)) {
+    return res.status(400).json({ message: 'Período de empleados inválido.' });
+  }
+  const periodo = desde && hasta ? { desde, hasta } : null;
   try {
     const rows = await sql.query(
-      `SELECT * FROM Empleado WHERE Estatus = 0 AND GCRecord IS NULL`
+      periodo
+        ? `SELECT * FROM Empleado
+           WHERE GCRecord IS NULL
+             AND (FechaIngreso IS NULL OR FechaIngreso < @hasta)
+             AND (FechaSalida >= @desde OR (FechaSalida IS NULL AND Estatus = 0))`
+        : `SELECT * FROM Empleado WHERE Estatus = 0 AND GCRecord IS NULL`,
+      periodo || {}
     );
     const puestos = await catalogMap(['Puesto', 'Cargo', 'Posicion']);
     const depts = await catalogMap(['Departamento', 'Depto']);
@@ -397,12 +411,13 @@ router.get('/employees-active', auth, guard, async (req, res) => {
         puesto: typeof puestoRaw === 'number' ? (puestos.get(Number(puestoRaw)) || null) : cleanStr(puestoRaw),
         departamento: typeof deptRaw === 'number' ? (depts.get(Number(deptRaw)) || null) : cleanStr(deptRaw),
         fechaIngreso: r.FechaIngreso || null,
+        fechaSalida: r.FechaSalida || null,
         salario: verSalarios ? (Number(r.Salario) || 0) : null,
-        estatus: 'Activo',
+        estatus: periodo && Number(r.Estatus) !== 0 ? 'Inactivo' : 'Activo',
       };
     }).sort((a, b) => String(a.nombreCompleto).localeCompare(String(b.nombreCompleto), 'es'));
 
-    res.json({ count: mapped.length, items: mapped });
+    res.json({ count: mapped.length, items: mapped, periodo });
   } catch (e) { res.status(502).json({ message: e.message }); }
 });
 

@@ -29,6 +29,7 @@ import { generatePayslipPDF } from "@/lib/payslipPdf";
 import { getApprovedLoans, loanBalance } from "@/lib/hrRequestService";
 import { parseTssFiles, type TssRow } from "@/lib/tssParser";
 import { saveTssValidation, normalizeNameKey } from "@/lib/tssValidation";
+import { employeeWorkedInPeriod } from "@/lib/tssPeriod";
 import * as XLSX from "xlsx";
 
 /** Recargos y divisores legales (espejo de PayrollExtras). */
@@ -411,27 +412,29 @@ export default function Payroll() {
   };
 
   // ─── Validación con archivo TSS ───
-  // Se valida SIEMPRE contra los empleados activos de GENERAL (gSafeOne), que es
-  // la misma fuente del Directorio de Empleados. El resultado se persiste para
-  // que el Directorio muestre el badge TSS sin volver a cargar el archivo.
+  // Se compara con quienes trabajaron al menos un día del período en GENERAL:
+  // incluye salidas durante el mes y excluye ingresos posteriores. El Directorio
+  // reutiliza el archivo validado, pero sigue mostrando solamente activos de hoy.
   const handleValidateFile = async (files: File[]) => {
     setValidating(true);
     try {
       const parsed = await parseTssFiles(files);
 
-      // Fuente de activos: GENERAL (gSafeOne); respaldo: empleados locales
+      // Fuente histórica: GENERAL (gSafeOne); respaldo: empleados locales.
       let activeList: Employee[] = [];
       try {
-        const res = await generalSqlApi.employeesActive();
-        activeList = (res?.items || []).map(g => ({
-          employeeCode: String(g.codigo || g.oid),
-          fullName: g.nombreCompleto,
-          status: "Activo",
-          department: String(g.departamento || "—"),
-          position: String(g.puesto || ""),
-          salary: Number(g.salario) || 0,
-          tss: g.cedula || "",
-        }) as unknown as Employee);
+        const res = await generalSqlApi.employeesActive(parsed.period);
+        activeList = (res?.items || [])
+          .filter(g => employeeWorkedInPeriod(g, parsed.period))
+          .map(g => ({
+            employeeCode: String(g.codigo || g.oid),
+            fullName: g.nombreCompleto,
+            status: g.estatus === "Activo" ? "Activo" : "Inactivo",
+            department: String(g.departamento || "—"),
+            position: String(g.puesto || ""),
+            salary: Number(g.salario) || 0,
+            tss: g.cedula || "",
+          }) as unknown as Employee);
       } catch { /* sin SQL, usar locales */ }
       if (!activeList.length) activeList = employees.filter(e => e.status === "Activo");
 
@@ -485,7 +488,7 @@ export default function Payroll() {
       });
 
       toast.success(
-        `TSS ${parsed.period}: ${parsed.rows.length} afiliados · ${matchedActive.length} activos validados · ${activeNotInTss.length} sin TSS`
+        `TSS ${parsed.period}: ${parsed.rows.length} afiliados · ${matchedActive.length} empleados del período validados · ${activeNotInTss.length} sin TSS`
       );
     } catch (e: any) {
       toast.error(e?.message || "No se pudo procesar el archivo TSS", { duration: 12000 });
@@ -559,16 +562,16 @@ export default function Payroll() {
         Codigo: e.employeeCode, Nombre: e.fullName, Cedula: e.tss || "",
         Departamento: e.department, Puesto: e.position,
         Salario_Intranet: Number(e.salary) || 0,
-        Accion: "Inscribir en TSS",
+        Accion: "Revisar cobertura TSS del período",
       }))
-    ), "Activos sin TSS");
+    ), "Personal del período sin TSS");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(
       validation.tssNotActive.map(r => ({
         Cedula: r.cedula, Nombre: r.nombre, ID_NSS: r.idNss,
         Salario_TSS: r.salarioReportado, Total_Pagado: r.total,
-        Accion: "Solicitar baja TSS",
+        Accion: "Revisar relación laboral y período TSS",
       }))
-    ), "Pagamos sin ser empleados");
+    ), "TSS sin coincidencia");
     XLSX.writeFile(wb, `Validacion_TSS_${validation.period}.xlsx`);
   };
 
@@ -682,20 +685,23 @@ export default function Payroll() {
                   <p className="text-2xl font-bold text-green-600">{validation.matchedActive.length}</p>
                 </CardContent></Card>
                 <Card className="border-red-300"><CardContent className="pt-4">
-                  <p className="text-xs text-muted-foreground">🔴 Activos sin TSS</p>
+                  <p className="text-xs text-muted-foreground">🔴 Personal del período sin TSS</p>
                   <p className="text-2xl font-bold text-red-600">{validation.activeNotInTss.length}</p>
                 </CardContent></Card>
                 <Card className="border-amber-300"><CardContent className="pt-4">
-                  <p className="text-xs text-muted-foreground">👻 TSS sin empleado</p>
+                  <p className="text-xs text-muted-foreground">⚠️ TSS sin coincidencia</p>
                   <p className="text-2xl font-bold text-amber-600">{validation.tssNotActive.length}</p>
                 </CardContent></Card>
               </div>
+              <p className="text-sm text-muted-foreground mb-4">
+                Se considera a quienes trabajaron al menos un día del período, incluso si hoy están inactivos. Los registros sin coincidencia requieren revisión: no confirman por sí solos un pago a empleados inactivos.
+              </p>
 
               {/* Activos sin TSS (a corregir) */}
               <Card className="mb-4 border-red-300">
                 <CardHeader className="pb-2">
                   <CardTitle className="text-base flex items-center gap-2 text-red-700">
-                    <AlertTriangle className="w-4 h-4" /> Empleados activos NO encontrados en TSS ({validation.activeNotInTss.length})
+                    <AlertTriangle className="w-4 h-4" /> Personal que trabajó en el período y NO aparece en TSS ({validation.activeNotInTss.length})
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="p-0">
@@ -707,7 +713,7 @@ export default function Payroll() {
                     </TableRow></TableHeader>
                     <TableBody>
                       {validation.activeNotInTss.length === 0 ? (
-                        <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-4">Todos los activos están en TSS ✓</TableCell></TableRow>
+                        <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-4">Todo el personal del período está en TSS ✓</TableCell></TableRow>
                       ) : validation.activeNotInTss.map(e => (
                         <TableRow key={e.employeeCode} className="cursor-pointer hover:bg-accent/40" onClick={() => { setDetail(e); setShowValidation(false); }}>
                           <TableCell className="font-mono text-xs">{e.employeeCode}</TableCell>
@@ -723,11 +729,11 @@ export default function Payroll() {
                 </CardContent>
               </Card>
 
-              {/* Pagamos TSS sin ser empleados activos */}
+              {/* Registros TSS que requieren revisión, sin presumir pagos indebidos */}
               <Card className="mb-4 border-amber-300">
                 <CardHeader className="pb-2">
                   <CardTitle className="text-base flex items-center gap-2 text-amber-700">
-                    <Ghost className="w-4 h-4" /> Pagamos TSS pero NO son empleados activos ({validation.tssNotActive.length})
+                    <Ghost className="w-4 h-4" /> En TSS sin empleado coincidente en el período ({validation.tssNotActive.length})
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="p-0">
@@ -740,7 +746,7 @@ export default function Payroll() {
                     </TableRow></TableHeader>
                     <TableBody>
                       {validation.tssNotActive.length === 0 ? (
-                        <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground py-4">No hay registros fantasma ✓</TableCell></TableRow>
+                        <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground py-4">No hay registros TSS sin coincidencia ✓</TableCell></TableRow>
                       ) : validation.tssNotActive.map(r => (
                         <TableRow key={r.cedula}>
                           <TableCell className="font-mono text-xs">{r.cedula}</TableCell>

@@ -32,3 +32,7 @@
 - [x] Análisis con datos reales: servicio según clasificación del cliente, clientes por validar, Excel de diagnóstico.
 - [ ] Copiar de nuevo `backend/lib/billingAnalysis.js` al servidor y reiniciar (lo hace TI).
 - [ ] Siguiente fase: cruce con cuentas Kronos y paquetes Monitoreo + Video + VideoPortero en el catálogo (espera revisar los resultados reales).
+
+- [x] TSS: comparar el archivo con quienes trabajaron en el período, incluidas salidas durante el mes y excluidos ingresos posteriores.
+- [ ] TSS: copiar `backend/routes/general-sql.js` al servidor y reiniciar `node server.js`; validar octubre con datos reales (lo hace TI).
+- [ ] TSS: guardar la validación en el servidor para compartirla entre usuarios (aplazado a solicitud del usuario).

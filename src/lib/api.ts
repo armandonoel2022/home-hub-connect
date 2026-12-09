@@ -16,6 +16,7 @@ import type {
   UniformItem, UniformAssignment, FlashlightItem,
 } from "./types";
 import type { AppNotification } from "./types";
+import { tssPeriodBounds } from "./tssPeriod";
 
 // ─── Configuration ───
 // Auto-detect API URL: use env var, or same hostname on port 3000
@@ -1347,6 +1348,7 @@ export interface GeneralActiveEmployee {
   puesto: string | null;
   departamento: string | null;
   fechaIngreso: string | null;
+  fechaSalida: string | null;
   salario: number;
   estatus: string;
 }
@@ -1474,8 +1476,15 @@ export const generalSqlApi = {
     apiFetch<GeneralContrato>(`/general-sql/contrato${todos ? "?todos=1" : ""}`),
   schemaKeys: () => apiFetch<Array<{ tabla: string; tipo: string; columna: string; restriccion: string }>>("/general-sql/schema-keys"),
   clients: () => apiFetch<GeneralClient[]>("/general-sql/clients"),
-  employeesActive: () =>
-    apiFetch<{ count: number; items: GeneralActiveEmployee[] }>("/general-sql/employees-active"),
+  employeesActive: (period?: string) => {
+    const bounds = period ? tssPeriodBounds(period) : null;
+    const query = bounds ? `?desde=${bounds.desde}&hasta=${bounds.hasta}` : "";
+    return apiFetch<{
+      count: number;
+      items: GeneralActiveEmployee[];
+      periodo?: { desde: string; hasta: string } | null;
+    }>(`/general-sql/employees-active${query}`);
+  },
   payslips: (p?: { ano: number; mes: number; periodo: number }) =>
     apiFetch<GeneralPayslipsResponse>(
       `/general-sql/payslips${p ? `?ano=${p.ano}&mes=${p.mes}&periodo=${p.periodo}` : ""}`
