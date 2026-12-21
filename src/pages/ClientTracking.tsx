@@ -14,6 +14,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import MonitoringProfitTab from "@/components/osm/MonitoringProfitTab";
+import BillingSignalTab from "@/components/osm/BillingSignalTab";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import {
@@ -280,6 +282,8 @@ const ClientTracking = () => {
               <TabsTrigger value="clients" className="gap-1.5 text-xs"><Activity className="h-3.5 w-3.5" /> Clientes</TabsTrigger>
               <TabsTrigger value="incidents" className="gap-1.5 text-xs"><AlertTriangle className="h-3.5 w-3.5" /> Incidencias</TabsTrigger>
               <TabsTrigger value="billing" className="gap-1.5 text-xs"><DollarSign className="h-3.5 w-3.5" /> Facturación</TabsTrigger>
+              <TabsTrigger value="rentabilidad" className="gap-1.5 text-xs"><DollarSign className="h-3.5 w-3.5" /> Rentabilidad</TabsTrigger>
+              <TabsTrigger value="cobro" className="gap-1.5 text-xs"><Activity className="h-3.5 w-3.5" /> Cobro y señal</TabsTrigger>
               <TabsTrigger value="kronos" className="gap-1.5 text-xs"><Radio className="h-3.5 w-3.5" /> Actividad Kronos</TabsTrigger>
               <TabsTrigger value="punches" className="gap-1.5 text-xs"><Footprints className="h-3.5 w-3.5" /> Punches</TabsTrigger>
               <TabsTrigger value="trends" className="gap-1.5 text-xs"><TrendingUpIcon className="h-3.5 w-3.5" /> Tendencias</TabsTrigger>
@@ -289,6 +293,8 @@ const ClientTracking = () => {
             </TabsList>
 
             <TabsContent value="trends"><TrendsTab /></TabsContent>
+            <TabsContent value="rentabilidad"><MonitoringProfitTab /></TabsContent>
+            <TabsContent value="cobro"><BillingSignalTab onNavigate={setActiveTab} /></TabsContent>
             <TabsContent value="operators"><OperatorsTab /></TabsContent>
 
             {/* ── DASHBOARD (integrado: facturación · Kronos · rondas) ── */}

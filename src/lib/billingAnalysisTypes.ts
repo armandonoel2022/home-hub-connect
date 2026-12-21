@@ -7,6 +7,7 @@ export interface BillingMonitoringClient {
   cliente: string; nombre: string; codigo: string | null; clasificacion: string | null; inactivo: boolean | null;
   servicios: BillingContract[]; contratado: number | null; mensualFacturada: number | null; facturado: number; meses: number; ultimoMes: string | null;
   otrosFacturado: number; diferencia: number | null; origen: string; porValidar: boolean;
+  rnc?: string | null; porMes?: { mes: string; monitoreo: number; total: number }[];
 }
 export interface BillingMonitoring {
   conFicha: boolean; contratadoMensual: number; clientesContrato: number; sinFacturar: number; precios: Distribution;

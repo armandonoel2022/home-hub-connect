@@ -173,3 +173,18 @@ describe("acceso al análisis de facturación", () => {
     expect(b.canViewBilling({ email: "tecnologia@safeone.com.do" }, { restringido: true, emails: [] })).toBe(true);
   });
 });
+
+describe("Banco Caribe: toda su facturación es de monitoreo", () => {
+  it("una factura de RD$300,000 con concepto de vigilancia cuenta completa como monitoreo y no queda por validar", () => {
+    const r = b.analyze({
+      facturas: [fac("1", "2026-10-05", 300000, 9, "Servicio de vigilancia"), fac("2", "2026-11-05", 300000, 9, "Servicio de vigilancia"),
+        fac("3", "2026-10-05", 1500, 7), fac("4", "2026-11-05", 1500, 7)],
+      clientes: [{ oid: 9, nombre: "Banco Múltiple Caribe Internacional, S.A." }, { oid: 7, nombre: "Cliente A" }],
+      servicios: [{ cliente: 9, articulo: "Servicios de Monitoreo Alarmas", descripcion: "Monitoreo", cantidad: 1, precio: 5000 }],
+    });
+    const d = r.monitoreo.detalle.find((x: any) => String(x.cliente) === "9");
+    expect(d.facturado).toBe(600000);
+    expect(d.porValidar).toBe(false);
+    expect(d.porMes).toEqual([{ mes: "2026-10", monitoreo: 300000, total: 300000 }, { mes: "2026-11", monitoreo: 300000, total: 300000 }]);
+  });
+});

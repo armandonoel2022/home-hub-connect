@@ -90,6 +90,13 @@ function invoiceCategory(comentario, clasificacion) {
   return { ...c, origen: 'concepto' };
 }
 
+// Clientes cuya facturación completa es de monitoreo (indicado por Tecnología y Monitoreo), aunque su ficha no lo detalle.
+const ALL_MONITORING = [/\bbanco\b.*\bcaribe\b/];
+function allMonitoring(nombre) {
+  const t = fold(nombre);
+  return !exclusionFor(nombre) && ALL_MONITORING.some((p) => p.test(t));
+}
+
 function exclusionFor(nombre) {
   const t = fold(nombre);
   const hit = EXCLUDED_FROM_MONITORING.find((e) => e.pattern.test(t));
@@ -304,7 +311,10 @@ function analyze({ facturas = [], clientes = [], lineas = null, servicios = null
     const cli = clientById.get(String(f.cliente));
     if (!cli) issue('Cliente no encontrado', `La factura apunta al cliente ${f.cliente ?? '—'} que no existe o está eliminado.`, ref);
     const comentario = f.comentario == null ? '' : String(f.comentario).trim();
-    const { categoria, palabra, origen } = invoiceCategory(comentario, cli && cli.clasificacion);
+    const todo = !!(cli && allMonitoring(cli.nombre));
+    const { categoria, palabra, origen } = todo
+      ? { categoria: 'monitoreo', palabra: null, origen: 'regla' }
+      : invoiceCategory(comentario, cli && cli.clasificacion);
     if (!comentario) issue('Sin concepto', 'La factura no tiene comentario/concepto para identificar el servicio.', ref);
     invoices.push({
       oid: f.oid ?? null, numero: ref, ncf: f.ncf ?? null, fecha: isoDay(fecha), mes: monthKey(fecha),
@@ -323,7 +333,7 @@ function analyze({ facturas = [], clientes = [], lineas = null, servicios = null
     let partes = [{ categoria: i.categoria, bruto: i.bruto }];
     const key = `${i.cliente}|${i.mes}`;
     const cli = clientById.get(String(i.cliente));
-    if (!SPECIFIC.has(i.categoria) && i.bruto > 0 && !splitDone.has(key) && !(cli && exclusionFor(cli.nombre))) {
+    if (!SPECIFIC.has(i.categoria) && i.bruto > 0 && !splitDone.has(key) && !(cli && (exclusionFor(cli.nombre) || allMonitoring(cli.nombre)))) {
       const con = contractedMonitoring(contratos.get(String(i.cliente)), i.mes);
       if (con > 0) {
         splitDone.add(key);
@@ -408,7 +418,7 @@ function analyze({ facturas = [], clientes = [], lineas = null, servicios = null
   const segMedian = median(monClients.map((c) => c.mensualTipica).filter((v) => v > 0)) || 0;
   const porValidar = new Set();
   monClients.forEach((c) => {
-    if (segMedian && c.mensualTipica >= 20000 && c.mensualTipica > segMedian * 10) {
+    if (segMedian && !allMonitoring(c.nombre) && c.mensualTipica >= 20000 && c.mensualTipica > segMedian * 10) {
       c.clasificacionPorValidar = `Mensualidad típica ${'RD$'}${Math.round(c.mensualTipica).toLocaleString('en-US')} frente a ${'RD$'}${Math.round(segMedian).toLocaleString('en-US')} del resto de monitoreo; confirmar si es monitoreo o vigilancia.`;
       porValidar.add(c.cliente);
       issue('Clasificación por validar', `${c.nombre}: ${c.clasificacionPorValidar}`, c.codigo || c.cliente);
@@ -524,9 +534,11 @@ function analyze({ facturas = [], clientes = [], lineas = null, servicios = null
       cliente: cid, nombre: c.nombre || pc?.nombre || `Cliente ${cid}`, codigo: c.codigo || null, clasificacion: c.clasificacion || null,
       inactivo: c.inactivo == null ? null : !!c.inactivo,
       servicios: serv, contratado, mensualFacturada, facturado, meses: meses.length, ultimoMes: meses[meses.length - 1] || null,
+      rnc: c.rnc || pc?.rnc || null,
+      porMes: meses.map((m) => ({ mes: m, monitoreo: byMonth[m], total: r2(segs.filter((i) => i.cliente === cid && i.mes === m).reduce((x, i) => x + i.bruto, 0)) })),
       otrosFacturado: pc ? r2(pc.bruto - facturado) : 0,
       diferencia: contratado != null && mensualFacturada != null ? r2(mensualFacturada - contratado) : null,
-      origen: serv.length ? 'Ficha del cliente' : 'Estimado por clasificación',
+      origen: allMonitoring(c.nombre || '') ? 'Toda su facturación es monitoreo' : serv.length ? 'Ficha del cliente' : 'Estimado por clasificación',
       porValidar: porValidar.has(cid),
     };
   }).sort((a, b) => (b.contratado ?? b.mensualFacturada ?? 0) - (a.contratado ?? a.mensualFacturada ?? 0) || String(a.nombre).localeCompare(String(b.nombre)));
@@ -619,6 +631,7 @@ function pickColumn(columns, candidates) {
 }
 
 module.exports.BILLING_SUPER_EMAILS = BILLING_SUPER_EMAILS;
+module.exports.allMonitoring = allMonitoring;
 module.exports.isBillingSuper = isBillingSuper;
 module.exports.canViewBilling = canViewBilling;
 module.exports.cleanAccess = cleanAccess;

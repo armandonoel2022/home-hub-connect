@@ -714,6 +714,16 @@ export const safeOneExplorerApi = {
   compareSnapshot: (id: string) => apiFetch<SafeOneSnapshotCompare>(`/safeone-explorer/snapshots/${encodeURIComponent(id)}/compare`),
 };
 
+// ─── Finanzas de Monitoreo: costos de operación y enlaces cuenta Kronos → cliente facturado ───
+import type { MonitoringFinanceState, MonitoringCost } from "./monitoringFinance";
+export const monitoringFinanceApi = {
+  get: () => apiFetch<MonitoringFinanceState>("/monitoring-finance"),
+  saveCosts: (costos: MonitoringCost[]) => apiFetch<MonitoringFinanceState>("/monitoring-finance/costos", { method: "PUT", body: JSON.stringify({ costos }) }),
+  saveAccess: (emails: string[]) => apiFetch<MonitoringFinanceState>("/monitoring-finance/acceso", { method: "PUT", body: JSON.stringify({ emails }) }),
+  link: (accountCode: string, client: { cliente: string; nombre: string; rnc?: string | null } | null) =>
+    apiFetch<MonitoringFinanceState>(`/monitoring-finance/enlaces/${encodeURIComponent(accountCode)}`, { method: "PUT", body: JSON.stringify(client ?? {}) }),
+};
+
 // ─── Análisis de facturación de clientes (SafeOne, solo lectura) ───
 import type { BillingReport, BillingAccess } from "./billingAnalysisTypes";
 export const billingAnalysisApi = {

@@ -39,3 +39,9 @@
 
 - [x] Análisis de facturación: monitoreo separado con la ficha de servicios del cliente (ClienteServicio) y pestaña Monitoreo por cliente.
 - [ ] Análisis de facturación: copiar `backend/routes/billing-analysis.js` y `backend/lib/billingAnalysis.js` al servidor, reiniciar y validar las cifras con Cuentas por Cobrar (lo hace TI).
+
+- [x] Monitoreo: pestaña Rentabilidad (ingresos por Centro de monitoreo, ALNAP y Banco Caribe menos costos de operación) y pestaña Cobro y señal (facturación frente a cuentas Kronos).
+- [x] Toda la facturación de Banco Caribe cuenta como monitoreo.
+- [ ] Monitoreo: copiar `backend/server.js`, `backend/routes/monitoring-finance.js`, `backend/lib/monitoringFinance.js` y `backend/lib/billingAnalysis.js` al servidor, reiniciar y ejecutar `npm run build` (lo hace TI).
+- [ ] Monitoreo: registrar los costos reales (software, operadores, gerencia) y enlazar las cuentas Kronos con sus clientes (lo hace el usuario).
+
