@@ -46,7 +46,7 @@ export default function BillingClientSheet({ client, labels, onClose }: { client
 
             {!!c.contratados?.length && (
               <>
-                <h3 className="mt-6 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Servicios contratados (ficha del cliente en Adonis)</h3>
+                <h3 className="mt-6 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Servicios contratados (pestaña Servicios de la ficha del cliente)</h3>
                 <div className="mt-2 overflow-auto rounded-xl border">
                   <table className="w-full text-xs">
                     <thead className="bg-muted text-left"><tr><th className="p-2">Servicio</th><th className="p-2 text-right">Cantidad</th><th className="p-2 text-right">Precio</th><th className="p-2 text-right">Al mes</th><th className="p-2">Vigencia</th></tr></thead>

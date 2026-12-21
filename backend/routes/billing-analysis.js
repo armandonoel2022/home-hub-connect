@@ -6,7 +6,7 @@
  *   GET /api/billing-analysis?desde=YYYY-MM-DD&hasta=YYYY-MM-DD[&refresh=1]
  *
  * Lee dbo.Factura + dbo.Cliente (y, si existe, la tabla de líneas que referencia a Factura)
- * y dbo.ClienteServicio (pestaña «Servicios» de la ficha del cliente en Adonis) para separar el monitoreo.
+ * y dbo.ClienteServicio (pestaña «Servicios» de la ficha del cliente ; puede estar en SafeOne o en gSafeOne) para separar el monitoreo.
  * Solo SELECT fijos; los nombres de columnas se validan contra el catálogo de la base.
  * Nunca escribe en SafeOne.
  */
