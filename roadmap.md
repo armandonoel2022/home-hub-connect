@@ -36,3 +36,6 @@
 - [x] TSS: comparar el archivo con quienes trabajaron en el período, incluidas salidas durante el mes y excluidos ingresos posteriores.
 - [ ] TSS: copiar `backend/routes/general-sql.js` al servidor y reiniciar `node server.js`; validar octubre con datos reales (lo hace TI).
 - [ ] TSS: guardar la validación en el servidor para compartirla entre usuarios (aplazado a solicitud del usuario).
+
+- [x] Análisis de facturación: monitoreo separado con la ficha de servicios del cliente (ClienteServicio) y pestaña Monitoreo por cliente.
+- [ ] Análisis de facturación: copiar `backend/routes/billing-analysis.js` y `backend/lib/billingAnalysis.js` al servidor, reiniciar y validar las cifras con Cuentas por Cobrar (lo hace TI).

@@ -5,7 +5,8 @@
  *   GET /api/billing-analysis/access     PUT /access (solo super administrador)
  *   GET /api/billing-analysis?desde=YYYY-MM-DD&hasta=YYYY-MM-DD[&refresh=1]
  *
- * Lee dbo.Factura + dbo.Cliente (y, si existe, la tabla de líneas que referencia a Factura).
+ * Lee dbo.Factura + dbo.Cliente (y, si existe, la tabla de líneas que referencia a Factura)
+ * y dbo.ClienteServicio (pestaña «Servicios» de la ficha del cliente en Adonis) para separar el monitoreo.
  * Solo SELECT fijos; los nombres de columnas se validan contra el catálogo de la base.
  * Nunca escribe en SafeOne.
  */
@@ -128,6 +129,39 @@ async function discover() {
   return { fTable, cTable, F, C, clasJoin, L };
 }
 
+/** Servicios contratados por cliente (pestaña «Servicios» del cliente en Adonis). Solo lectura. */
+async function loadServicios() {
+  const t = await tableExists('ClienteServicio');
+  if (!t) return null;
+  const sc = await columns(t);
+  const S = {
+    cliente: lib.pickColumn(sc, ['Cliente']), articulo: lib.pickColumn(sc, ['Articulo', 'Servicio']),
+    desc: lib.pickColumn(sc, ['Descripcion']), cantidad: lib.pickColumn(sc, ['Cantidad']), precio: lib.pickColumn(sc, ['Precio']),
+    inicio: lib.pickColumn(sc, ['FechaInicio']), fin: lib.pickColumn(sc, ['FechaFin']), gc: lib.pickColumn(sc, ['GCRecord']),
+  };
+  if (!S.cliente || !S.precio) return null;
+  let art = null;
+  if (S.articulo) {
+    const fk = await fkTarget(t, S.articulo);
+    const target = fk || ((await tableExists('Articulo')) ? { tabla: 'Articulo', columna: 'OID' } : null);
+    if (target) {
+      const ac = await columns(target.tabla);
+      const d = lib.pickColumn(ac, ['Descripcion', 'Nombre']);
+      const key = lib.pickColumn(ac, [target.columna]);
+      if (d && key) art = { tabla: target.tabla, columna: key, desc: d };
+    }
+  }
+  const col = (expr, as) => (expr ? `${expr} AS ${bracket(as)}` : `NULL AS ${bracket(as)}`);
+  const sx = (k) => (S[k] ? `s.${bracket(S[k])}` : null);
+  const rows = await sql.query(`
+    SELECT ${[col(sx('cliente'), 'cliente'), col(art ? `a.${bracket(art.desc)}` : null, 'articulo'), col(sx('desc'), 'descripcion'),
+      col(sx('cantidad'), 'cantidad'), col(sx('precio'), 'precio'), col(sx('inicio'), 'inicio'), col(sx('fin'), 'fin')].join(', ')}
+    FROM dbo.${bracket(t)} s
+    ${art ? `LEFT JOIN dbo.${bracket(art.tabla)} a ON a.${bracket(art.columna)} = s.${bracket(S.articulo)}` : ''}
+    ${S.gc ? `WHERE s.${bracket(S.gc)} IS NULL` : ''}`);
+  return { rows, tablas: [t, ...(art ? [art.tabla] : [])] };
+}
+
 function facturaWhere(F, alias = 'f') {
   const w = [`${alias}.${bracket(F.fecha)} >= @desde`, `${alias}.${bracket(F.fecha)} < DATEADD(day, 1, @hasta)`];
   if (F.gc) w.push(`${alias}.${bracket(F.gc)} IS NULL`);
@@ -172,10 +206,16 @@ async function load(desde, hasta) {
     lineasInfo = { tabla: L.tabla, filas: lineas.length, recortado: lineas.length >= MAX_LINES };
   }
 
-  const data = lib.analyze({ facturas, clientes, lineas, desde, hasta });
+  // La ficha de servicios es opcional: si no se puede leer, el análisis sigue con la clasificación del cliente.
+  let servicios = null;
+  let serviciosError = null;
+  try { servicios = await loadServicios(); } catch (e) { serviciosError = e.message; console.error('[billing-analysis] ClienteServicio:', e.message); }
+
+  const data = lib.analyze({ facturas, clientes, lineas, servicios: servicios ? servicios.rows : null, desde, hasta });
   data.fuente = {
     base: 'SafeOne (solo lectura)',
-    tablas: [s.fTable, s.cTable, ...(clasJoin ? [clasJoin.tabla] : []), ...(L ? [L.tabla] : []), ...(L?.art ? [L.art.tabla] : [])],
+    tablas: [s.fTable, s.cTable, ...(clasJoin ? [clasJoin.tabla] : []), ...(L ? [L.tabla] : []), ...(L?.art ? [L.art.tabla] : []), ...(servicios ? servicios.tablas : [])],
+    servicios: servicios ? { filas: servicios.rows.length } : null, serviciosError,
     columnasFactura: F, columnasCliente: C, lineas: lineasInfo,
     leidoEn: new Date().toISOString(),
   };

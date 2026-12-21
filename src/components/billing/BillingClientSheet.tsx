@@ -44,6 +44,26 @@ export default function BillingClientSheet({ client, labels, onClose }: { client
               ))}
             </div>
 
+            {!!c.contratados?.length && (
+              <>
+                <h3 className="mt-6 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Servicios contratados (ficha del cliente en Adonis)</h3>
+                <div className="mt-2 overflow-auto rounded-xl border">
+                  <table className="w-full text-xs">
+                    <thead className="bg-muted text-left"><tr><th className="p-2">Servicio</th><th className="p-2 text-right">Cantidad</th><th className="p-2 text-right">Precio</th><th className="p-2 text-right">Al mes</th><th className="p-2">Vigencia</th></tr></thead>
+                    <tbody>
+                      {c.contratados.map((s, i) => (
+                        <tr key={i} className="border-t">
+                          <td className="p-2"><span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: categoryColor(s.categoria) }} />{s.articulo || s.descripcion || "—"}{s.articulo && s.descripcion && <div className="text-muted-foreground">{s.descripcion}</div>}</td>
+                          <td className="p-2 text-right">{s.cantidad}</td><td className="p-2 text-right">{money(s.precio)}</td><td className="p-2 text-right font-semibold">{money(s.importe)}</td>
+                          <td className="p-2 text-muted-foreground">{s.inicio || "—"}{s.fin ? ` a ${s.fin}` : ""}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+
             <h3 className="mt-6 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Posible tarifa recurrente</h3>
             {c.tarifas.length ? (
               <div className="mt-2 space-y-2">
@@ -112,7 +132,9 @@ export default function BillingClientSheet({ client, labels, onClose }: { client
                       <td className="whitespace-nowrap p-2">{f.fecha}</td>
                       <td className="p-2">{f.numero}</td>
                       <td className="p-2"><span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: categoryColor(f.categoria) }} />{f.comentario || "—"}</td>
-                      <td className="whitespace-nowrap p-2 text-right">{money(f.bruto)}</td>
+                      <td className="whitespace-nowrap p-2 text-right">{money(f.bruto)}
+                        {(f.partes?.length || 0) > 1 && f.partes!.map((p) => <div key={p.categoria} className="text-muted-foreground">{labels[p.categoria] || p.categoria}: {money(p.bruto)}</div>)}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

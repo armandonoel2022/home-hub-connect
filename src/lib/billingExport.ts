@@ -36,6 +36,17 @@ export function exportBillingWorkbook(r: BillingReport) {
     "Excluido de monitoreo": c.excluidoMonitoreo || "",
     "Clasificación por validar": c.clasificacionPorValidar || "",
   })));
+  if (r.monitoreo) {
+    add("Monitoreo por cliente", r.monitoreo.detalle.map((d) => ({
+      Cliente: d.nombre, Codigo: d.codigo, Clasificacion: d.clasificacion, Inactivo: d.inactivo ? "Sí" : "",
+      "Monitoreo contratado al mes": d.contratado ?? "", "Monitoreo facturado al mes (típico)": d.mensualFacturada ?? "",
+      Diferencia: d.diferencia ?? "", "Meses facturados": d.meses, "Último mes": d.ultimoMes ?? "",
+      "Monitoreo facturado en el período": d.facturado, "Otros servicios facturados": d.otrosFacturado,
+      Origen: d.origen, "Por validar": d.porValidar ? "Sí" : "",
+      Servicios: d.servicios.map((s) => `${s.articulo || s.descripcion} ${s.cantidad} × ${s.precio}`).join(" | "),
+    })));
+    add("Monitoreo mensual", r.monitoreo.porMes.map((m) => ({ Mes: m.mes, "Monitoreo facturado": m.monitoreo, Clientes: m.clientes })));
+  }
   add("Precios por servicio", r.porCategoria.flatMap((g) => g.detalle.map((d) => ({
     Servicio: g.label, Cliente: d.nombre, Facturas: d.facturas, Meses: d.meses, "Importe típico": d.tipico, "Último importe": d.ultimo, "Total bruto": d.bruto,
   }))));

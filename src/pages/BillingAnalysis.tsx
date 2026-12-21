@@ -58,6 +58,7 @@ export default function BillingAnalysis() {
   const [selected, setSelected] = useState<BillingClient | null>(null);
   const [openCat, setOpenCat] = useState<string | null>(null);
   const [openDesc, setOpenDesc] = useState<string | null>(null);
+  const [qMon, setQMon] = useState("");
 
   const load = useCallback(async (refresh = false) => {
     if (!isApiConfigured()) return;
@@ -76,6 +77,8 @@ export default function BillingAnalysis() {
     (svc === "todos" || (c.categorias[svc] || 0) > 0) &&
     (!q || `${c.nombre} ${c.rnc || ""} ${c.codigo || ""}`.toLowerCase().includes(q.toLowerCase())),
   ), [report, freq, svc, q]);
+  const monRows = useMemo(() => (report?.monitoreo?.detalle || []).filter((d) =>
+    !qMon || `${d.nombre} ${d.codigo || ""}`.toLowerCase().includes(qMon.toLowerCase())), [report, qMon]);
   const cats = useMemo(() => CATEGORY_ORDER.filter((k) => report?.mensual.some((m) => Number(m[k] || 0) !== 0)), [report]);
   const qualityGroups = useMemo(() => {
     const g: Record<string, BillingReport["calidad"]> = {};
@@ -150,6 +153,7 @@ export default function BillingAnalysis() {
               <TabsList className="flex-wrap">
                 <TabsTrigger value="resumen">Resumen</TabsTrigger>
                 <TabsTrigger value="clientes">Clientes ({r.porCliente.length})</TabsTrigger>
+                {r.monitoreo && <TabsTrigger value="monitoreo">Monitoreo ({r.monitoreo.detalle.length})</TabsTrigger>}
                 <TabsTrigger value="precios">Precios por servicio</TabsTrigger>
                 <TabsTrigger value="calidad">Calidad de datos ({r.calidad.length})</TabsTrigger>
               </TabsList>
@@ -277,6 +281,66 @@ export default function BillingAnalysis() {
                   </table>
                 </div>
               </TabsContent>
+
+              {r.monitoreo && (
+                <TabsContent value="monitoreo" className="space-y-4">
+                  <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                    <Kpi label="Monitoreo contratado al mes" value={r.monitoreo.conFicha ? money(r.monitoreo.contratadoMensual) : "—"} hint={r.monitoreo.conFicha ? `${r.monitoreo.clientesContrato} clientes activos con servicio en su ficha` : "No se pudo leer la ficha de servicios"} />
+                    <Kpi label="Precio de monitoreo" value={money(r.monitoreo.precios.mediana)} hint={`Mínimo ${money(r.monitoreo.precios.min)} · máximo ${money(r.monitoreo.precios.max)}`} />
+                    <Kpi label="Monitoreo facturado" value={money(r.resumen.monitoreoEstimado)} hint={`${r.resumen.clientesMonitoreo} clientes en el período`} />
+                    <Kpi label="Contratados sin facturar" value={r.monitoreo.sinFacturar} hint="Con servicio vigente y sin factura en el período" />
+                  </div>
+                  <p className="flex gap-2 rounded-xl bg-muted/60 p-3 text-xs text-muted-foreground">
+                    <Info className="h-4 w-4 shrink-0" />
+                    {r.monitoreo.conFicha
+                      ? "El monitoreo contratado sale de la pestaña «Servicios» de cada cliente en Adonis (cantidad × precio). De cada factura mensual solo ese importe cuenta como monitoreo; el resto queda en su otra línea. Los clientes sin servicio en su ficha se estiman por su clasificación."
+                      : `No se encontró la ficha de servicios de los clientes${r.fuente?.serviciosError ? ` (${r.fuente.serviciosError})` : ""}; el monitoreo se estima por la clasificación del cliente y puede incluir otros servicios.`}
+                  </p>
+                  <div className="rounded-2xl border bg-card p-4">
+                    <h2 className="mb-3 font-heading text-sm font-bold">Monitoreo facturado por mes</h2>
+                    <div className="flex flex-wrap gap-2">
+                      {r.monitoreo.porMes.map((m) => (
+                        <div key={m.mes} className="min-w-[92px] flex-1 rounded-xl border bg-muted/40 px-3 py-2 text-xs">
+                          <div className="text-muted-foreground">{monthLabel(m.mes)}</div>
+                          <div className="font-heading text-sm font-bold">{money(m.monitoreo)}</div>
+                          <div className="text-muted-foreground">{m.clientes} clientes</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="relative">
+                    <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input value={qMon} onChange={(e) => setQMon(e.target.value)} placeholder="Buscar cliente de monitoreo…" className="pl-9" />
+                  </div>
+                  <div className="overflow-auto rounded-2xl border bg-card">
+                    <table className="w-full text-xs">
+                      <thead className="bg-muted text-left"><tr>
+                        <th className="p-2">Cliente</th><th className="p-2 text-right">Contratado al mes</th><th className="p-2 text-right">Facturado al mes</th><th className="p-2 text-right">Diferencia</th>
+                        <th className="p-2 text-right">Meses</th><th className="p-2 text-right">Monitoreo en el período</th><th className="p-2 text-right">Otros servicios</th><th className="p-2">Origen</th>
+                      </tr></thead>
+                      <tbody>
+                        {monRows.map((d) => {
+                          const pc = r.porCliente.find((c) => c.cliente === d.cliente);
+                          return (
+                            <tr key={d.cliente} className={`border-t ${pc ? "cursor-pointer hover:bg-muted/50" : ""}`} onClick={() => pc && setSelected(pc)}>
+                              <td className="p-2"><div className="font-medium">{d.nombre}{d.inactivo && <Badge variant="outline" className="ml-1">Inactivo</Badge>}{d.porValidar && <Badge variant="outline" className="ml-1 border-primary text-primary">Por validar</Badge>}</div>
+                                <div className="text-muted-foreground">{[d.codigo, d.clasificacion].filter(Boolean).join(" · ")}</div></td>
+                              <td className="p-2 text-right font-semibold">{money(d.contratado)}</td>
+                              <td className="p-2 text-right">{d.meses ? money(d.mensualFacturada) : <span className="text-destructive">Sin facturar</span>}</td>
+                              <td className={`p-2 text-right ${d.diferencia && Math.abs(d.diferencia) >= 1 ? "font-semibold text-destructive" : "text-muted-foreground"}`}>{d.diferencia == null ? "—" : money(d.diferencia)}</td>
+                              <td className="p-2 text-right">{d.meses}</td>
+                              <td className="p-2 text-right">{money(d.facturado)}</td>
+                              <td className="p-2 text-right text-muted-foreground">{d.otrosFacturado ? money(d.otrosFacturado) : "—"}</td>
+                              <td className="p-2 text-muted-foreground">{d.origen}</td>
+                            </tr>
+                          );
+                        })}
+                        {!monRows.length && <tr><td colSpan={8} className="p-6 text-center text-muted-foreground">Ningún cliente de monitoreo coincide.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                </TabsContent>
+              )}
 
               <TabsContent value="precios" className="space-y-6">
                 <p className="text-xs text-muted-foreground">Rango entre clientes: mínimo · <strong>mediana</strong> · máximo del importe típico que paga cada cliente por ese servicio. Toque una fila para ver cliente por cliente.</p>

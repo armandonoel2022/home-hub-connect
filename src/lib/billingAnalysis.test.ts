@@ -85,6 +85,48 @@ describe("línea de negocio desde la clasificación del cliente", () => {
   });
 });
 
+describe("monitoreo separado con la ficha de servicios del cliente", () => {
+  const clientes = [{ oid: 39, nombre: "JOSE ARMENTEROS & Co.", clasificacion: "Monitoreo Alarma" }];
+  const servicios = [{ cliente: 39, articulo: "Servicios de Monitoreo Alarmas", descripcion: "Servicio de monitoreo de alarma", cantidad: 1, precio: 1440 }];
+  it("de una factura de RD$134,244 solo los RD$1,440 contratados cuentan como monitoreo", () => {
+    const r = b.analyze({
+      facturas: ["10", "11", "12"].map((m) => fac(`F${m}`, `2026-${m}-18`, 134244, 39, `FACTURA MES ${m}`)),
+      clientes, servicios, hasta: "2026-12-21",
+    });
+    expect(r.resumen.monitoreoEstimado).toBe(1440 * 3);
+    expect(r.porCliente[0].categorias.monitoreo).toBe(1440 * 3);
+    expect(r.porCliente[0].categorias.resto).toBe((134244 - 1440) * 3);
+    expect(r.resumen.bruto).toBe(134244 * 3);
+    const d = r.monitoreo.detalle[0];
+    expect(d.contratado).toBe(1440);
+    expect(d.mensualFacturada).toBe(1440);
+    expect(r.monitoreo.contratadoMensual).toBe(1440);
+  });
+  it("en un cliente de vigilancia, el resto de la factura sigue siendo vigilancia", () => {
+    const r = b.analyze({
+      facturas: [fac("1", "2026-10-05", 100000, 39, "FACTURA MES DE OCTUBRE")],
+      clientes: [{ oid: 39, nombre: "Cliente V", clasificacion: "Seguridad Vigilancia Fisica" }], servicios,
+    });
+    expect(r.porCliente[0].categorias).toEqual({ monitoreo: 1440, vigilancia: 98560 });
+  });
+  it("una factura de servicio técnico no se reparte", () => {
+    expect(b.analyze({ facturas: [fac("1", "2026-10-05", 5000, 39, "FACTURA SERVICIOS TECNICOS")], clientes, servicios }).resumen.monitoreoEstimado).toBe(0);
+  });
+  it("si el cliente paga RD$1,653 y la ficha dice RD$1,440, toda la factura es monitoreo y se muestra la diferencia", () => {
+    const r = b.analyze({ facturas: [fac("1", "2026-10-05", 1653, 39, "FACTURA MES DE OCTUBRE")], clientes, servicios, hasta: "2026-10-31" });
+    expect(r.resumen.monitoreoEstimado).toBe(1653);
+    expect(r.monitoreo.detalle[0].diferencia).toBe(213);
+  });
+  it("un servicio terminado antes del mes de la factura no se usa para repartir", () => {
+    const r = b.analyze({
+      facturas: [fac("1", "2026-10-05", 100000, 39, "FACTURA MES DE OCTUBRE")],
+      clientes: [{ oid: 39, nombre: "Cliente V", clasificacion: "Seguridad Vigilancia Fisica" }],
+      servicios: [{ ...servicios[0], fin: "2026-06-30" }],
+    });
+    expect(r.porCliente[0].categorias).toEqual({ vigilancia: 100000 });
+  });
+});
+
 describe("acceso al análisis de facturación", () => {
   it("por defecto lo ve cualquier usuario de la intranet", () => {
     expect(b.canViewBilling({ email: "agente@safeone.com.do" }, { restringido: false, emails: [] })).toBe(true);

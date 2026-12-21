@@ -8,6 +8,8 @@
  * - La frecuencia se basa en meses con facturación, no en cantidad de facturas.
  * - Clientes excluidos de monitoreo (p. ej. ANTARES DEL CARIBE / Galería 360) nunca suman a monitoreo.
  * - No se completa información faltante: lo que falta se reporta en Calidad de datos.
+ * - Si la ficha del cliente (dbo.ClienteServicio) tiene un servicio de monitoreo contratado, de la factura
+ *   mensual solo ese importe cuenta como monitoreo; el resto de la factura queda en su otra línea.
  */
 
 const CATEGORIES = {
@@ -23,6 +25,7 @@ const CATEGORIES = {
   mantenimiento: { label: 'Mantenimiento / servicio técnico', recurrente: false },
   adicionales: { label: 'Servicios adicionales / eventos', recurrente: false },
   equipos: { label: 'Venta de equipos', recurrente: false },
+  resto: { label: 'Otros servicios en la misma factura (por identificar)', recurrente: true },
   otros: { label: 'Otros conceptos', recurrente: false },
   sin_concepto: { label: 'Sin concepto', recurrente: false },
 };
@@ -162,6 +165,62 @@ function estimateTariffs(invoices, { tolerance = 0.02, minMonths = 3 } = {}) {
     .sort((a, b) => b.meses - a.meses || b.importe - a.importe);
 }
 
+/** Fecha de la ficha; Adonis guarda fechas vacías como años muy antiguos. */
+function contractDate(v) {
+  const d = toDate(v);
+  return d && d.getUTCFullYear() >= 1990 ? d : null;
+}
+
+/**
+ * Servicios contratados por cliente (dbo.ClienteServicio): { cliente, articulo, descripcion, cantidad, precio, inicio, fin }.
+ * Importe mensual = cantidad × precio. La categoría sale del nombre del artículo y su descripción.
+ */
+function normalizeContracts(servicios) {
+  const map = new Map();
+  for (const s of servicios || []) {
+    const precio = num(s.precio);
+    if (precio == null || s.cliente == null) continue;
+    const cantidad = num(s.cantidad);
+    const articulo = String(s.articulo == null ? '' : s.articulo).trim();
+    const descripcion = String(s.descripcion == null ? '' : s.descripcion).trim();
+    const inicio = contractDate(s.inicio), fin = contractDate(s.fin);
+    const k = String(s.cliente);
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push({
+      articulo, descripcion, cantidad: cantidad == null ? 1 : cantidad, precio: r2(precio),
+      importe: r2(precio * (cantidad == null ? 1 : cantidad)),
+      inicio: inicio ? isoDay(inicio) : null, fin: fin ? isoDay(fin) : null,
+      categoria: classifyConcept(`${articulo} ${descripcion}`).categoria,
+    });
+  }
+  return map;
+}
+/** ¿El servicio estaba vigente en ese mes (YYYY-MM)? */
+function contractActiveIn(s, mes) {
+  return (!s.inicio || s.inicio.slice(0, 7) <= mes) && (!s.fin || s.fin.slice(0, 7) >= mes);
+}
+/** Monitoreo contratado de un cliente en un mes. */
+function contractedMonitoring(list, mes) {
+  return r2((list || []).filter((s) => s.categoria === 'monitoreo' && contractActiveIn(s, mes)).reduce((a, s) => a + s.importe, 0));
+}
+
+/**
+ * Reparte una factura mensual entre monitoreo contratado y el resto.
+ * - Factura de monitoreo cuya diferencia con lo contratado es pequeña (≤ 50 %): toda es monitoreo (cambio de precio).
+ * - En otro caso: lo contratado es monitoreo y el resto conserva la línea de la factura
+ *   (o «resto» si la factura figuraba completa como monitoreo).
+ */
+function splitInvoice(categoria, bruto, contratado) {
+  if (!(contratado > 0) || !(bruto > 0)) return [{ categoria, bruto }];
+  const mon = Math.min(contratado, bruto);
+  const rest = r2(bruto - mon);
+  const eraMonitoreo = MONITORING.has(categoria);
+  if (eraMonitoreo && rest <= contratado * 0.5) return [{ categoria, bruto }];
+  const parts = [{ categoria: 'monitoreo', bruto: r2(mon) }];
+  if (rest > 0) parts.push({ categoria: eraMonitoreo ? 'resto' : categoria, bruto: rest });
+  return parts;
+}
+
 function distribution(values) {
   const v = values.filter((x) => Number.isFinite(x));
   if (!v.length) return { n: 0, min: null, p25: null, mediana: null, p75: null, max: null, promedio: null };
@@ -177,8 +236,9 @@ function distribution(values) {
  * @param {Array} p.facturas  { oid?, numero, ncf?, fecha, bruto, itbis, neto, cliente, comentario }
  * @param {Array} p.clientes  { oid, nombre, rnc?, codigo?, clasificacion?, inactivo? }
  * @param {Array} [p.lineas]  { factura, descripcion, cantidad, precio, monto }
+ * @param {Array} [p.servicios] ficha del cliente: { cliente, articulo, descripcion, cantidad, precio, inicio, fin }
  */
-function analyze({ facturas = [], clientes = [], lineas = null, desde = null, hasta = null } = {}) {
+function analyze({ facturas = [], clientes = [], lineas = null, servicios = null, desde = null, hasta = null } = {}) {
   const calidad = [];
   const issue = (tipo, detalle, ref) => calidad.push({ tipo, detalle, ref: ref || null });
   const clientById = new Map(clientes.map((c) => [String(c.oid), c]));
@@ -211,6 +271,31 @@ function analyze({ facturas = [], clientes = [], lineas = null, desde = null, ha
     });
   }
 
+  // ── Reparto por servicio contratado (ficha del cliente) ──
+  // Una vez por cliente y mes, sobre la factura mensual de mayor importe.
+  const contratos = normalizeContracts(servicios);
+  const segs = [];
+  const splitDone = new Set();
+  const combinados = new Map();
+  for (const i of [...invoices].sort((a, b) => b.bruto - a.bruto)) {
+    let partes = [{ categoria: i.categoria, bruto: i.bruto }];
+    const key = `${i.cliente}|${i.mes}`;
+    const cli = clientById.get(String(i.cliente));
+    if (!SPECIFIC.has(i.categoria) && i.bruto > 0 && !splitDone.has(key) && !(cli && exclusionFor(cli.nombre))) {
+      const con = contractedMonitoring(contratos.get(String(i.cliente)), i.mes);
+      if (con > 0) {
+        splitDone.add(key);
+        partes = splitInvoice(i.categoria, i.bruto, con);
+        if (partes.length > 1 && !combinados.has(i.cliente)) combinados.set(i.cliente, { nombre: cli ? cli.nombre : i.cliente, bruto: i.bruto, con, ref: i.numero });
+      }
+    }
+    i.partes = partes;
+    partes.forEach((p) => segs.push({ ...i, categoria: p.categoria, bruto: p.bruto }));
+  }
+  for (const c of combinados.values()) {
+    issue('Factura combinada', `${c.nombre}: la factura de RD$${Math.round(c.bruto).toLocaleString('en-US')} incluye RD$${Math.round(c.con).toLocaleString('en-US')} de monitoreo contratado; el resto corresponde a otros servicios.`, c.ref);
+  }
+
   // RNC repetido en clientes distintos
   const byRnc = new Map();
   for (const c of clientes) {
@@ -240,9 +325,9 @@ function analyze({ facturas = [], clientes = [], lineas = null, desde = null, ha
     const meses = [...new Set(list.map((i) => i.mes))].sort();
     const bruto = list.reduce((a, i) => a + i.bruto, 0);
     const categorias = {};
-    for (const i of list) {
-      const cat = excluido && (MONITORING.has(i.categoria) || i.categoria === 'videoportero') ? 'vigilancia' : i.categoria;
-      categorias[cat] = r2((categorias[cat] || 0) + i.bruto);
+    for (const p of list.flatMap((i) => i.partes)) {
+      const cat = excluido && (MONITORING.has(p.categoria) || p.categoria === 'videoportero') ? 'vigilancia' : p.categoria;
+      categorias[cat] = r2((categorias[cat] || 0) + p.bruto);
     }
     const principal = Object.entries(categorias).sort((a, b) => b[1] - a[1])[0]?.[0] || 'sin_concepto';
     const span = meses.length ? monthsBetween(new Date(`${meses[0]}-01T00:00:00Z`), new Date(`${meses[meses.length - 1]}-01T00:00:00Z`)) : 0;
@@ -258,10 +343,11 @@ function analyze({ facturas = [], clientes = [], lineas = null, desde = null, ha
       participacion: totalBruto ? r2((bruto / totalBruto) * 100) : 0,
       categorias, categoriaPrincipal: principal,
       excluidoMonitoreo: excluido,
+      contratados: contratos.get(k) || [],
       tarifas: estimateTariffs(list),
-      ultimas: sorted.slice(0, 3).map(({ numero, ncf, fecha, comentario, bruto: b, itbis, neto, categoria }) => ({ numero, ncf, fecha, comentario, bruto: b, itbis, neto, categoria })),
+      ultimas: sorted.slice(0, 3).map(({ numero, ncf, fecha, comentario, bruto: b, itbis, neto, categoria, partes }) => ({ numero, ncf, fecha, comentario, bruto: b, itbis, neto, categoria, partes })),
       porMes: meses.map((m) => ({ mes: m, bruto: r2(list.filter((i) => i.mes === m).reduce((a, i) => a + i.bruto, 0)), facturas: list.filter((i) => i.mes === m).length })),
-      historial: sorted.map(({ numero, ncf, fecha, comentario, bruto: b, itbis, neto, categoria }) => ({ numero, ncf, fecha, comentario, bruto: b, itbis, neto, categoria })),
+      historial: sorted.map(({ numero, ncf, fecha, comentario, bruto: b, itbis, neto, categoria, partes }) => ({ numero, ncf, fecha, comentario, bruto: b, itbis, neto, categoria, partes })),
     });
   }
   porCliente.sort((a, b) => b.bruto - a.bruto);
@@ -272,7 +358,7 @@ function analyze({ facturas = [], clientes = [], lineas = null, desde = null, ha
   // probablemente tienen puestos de vigilancia u otra línea. No suman a monitoreo hasta validarlos.
   const monthlyTypical = (c, cats) => {
     const byMonth = {};
-    c.historial.filter((i) => cats.has(i.categoria)).forEach((i) => { byMonth[i.fecha.slice(0, 7)] = (byMonth[i.fecha.slice(0, 7)] || 0) + i.bruto; });
+    c.historial.forEach((i) => i.partes.filter((p) => cats.has(p.categoria)).forEach((p) => { byMonth[i.fecha.slice(0, 7)] = (byMonth[i.fecha.slice(0, 7)] || 0) + p.bruto; }));
     return median(Object.values(byMonth));
   };
   const monClients = porCliente.filter((c) => !c.excluidoMonitoreo && MONITORING.has(c.categoriaPrincipal));
@@ -304,7 +390,7 @@ function analyze({ facturas = [], clientes = [], lineas = null, desde = null, ha
   const mensual = mesesAll.map((m) => {
     const list = invoices.filter((i) => i.mes === m);
     const cats = {};
-    list.forEach((i) => { const c = catOf(i); cats[c] = r2((cats[c] || 0) + i.bruto); });
+    segs.filter((i) => i.mes === m).forEach((i) => { const c = catOf(i); cats[c] = r2((cats[c] || 0) + i.bruto); });
     return { mes: m, bruto: r2(list.reduce((a, i) => a + i.bruto, 0)), neto: r2(list.reduce((a, i) => a + i.neto, 0)), facturas: list.length, clientes: new Set(list.map((i) => i.cliente)).size, ...cats };
   });
   mensual.forEach((m, idx) => {
@@ -314,7 +400,7 @@ function analyze({ facturas = [], clientes = [], lineas = null, desde = null, ha
 
   // ── Por categoría (precios observados entre clientes) ──
   const porCategoria = Object.keys(CATEGORIES).map((cat) => {
-    const list = invoices.filter((i) => catOf(i) === cat);
+    const list = segs.filter((i) => catOf(i) === cat);
     if (!list.length) return null;
     const clientsMap = new Map();
     list.forEach((i) => { if (!clientsMap.has(i.cliente)) clientsMap.set(i.cliente, []); clientsMap.get(i.cliente).push(i); });
@@ -374,7 +460,47 @@ function analyze({ facturas = [], clientes = [], lineas = null, desde = null, ha
   }
 
   // ── Totales ──
-  const brutoCat = (pred) => r2(invoices.filter(pred).reduce((a, i) => a + i.bruto, 0));
+  const brutoCat = (pred) => r2(segs.filter(pred).reduce((a, i) => a + i.bruto, 0));
+
+  // ── Monitoreo por cliente: lo contratado en la ficha frente a lo facturado ──
+  const refMes = (toDate(hasta) || new Date()).toISOString().slice(0, 7);
+  const monIds = new Set(segs.filter((i) => MONITORING.has(catOf(i))).map((i) => i.cliente));
+  for (const [cid, list] of contratos) if (list.some((s) => s.categoria === 'monitoreo') && !(clientById.get(cid) && exclusionFor(clientById.get(cid).nombre))) monIds.add(cid);
+  const monDetalle = [...monIds].map((cid) => {
+    const c = clientById.get(String(cid)) || {};
+    const pc = porCliente.find((x) => x.cliente === cid);
+    const serv = (contratos.get(String(cid)) || []).filter((s) => s.categoria === 'monitoreo');
+    const vigentes = serv.filter((s) => contractActiveIn(s, refMes));
+    const mine = segs.filter((i) => i.cliente === cid && MONITORING.has(catOf(i)));
+    const byMonth = {};
+    mine.forEach((i) => { byMonth[i.mes] = r2((byMonth[i.mes] || 0) + i.bruto); });
+    const meses = Object.keys(byMonth).sort();
+    const facturado = r2(mine.reduce((a, i) => a + i.bruto, 0));
+    const contratado = serv.length ? r2(vigentes.reduce((a, s) => a + s.importe, 0)) : null;
+    const mensualFacturada = meses.length ? r2(median(Object.values(byMonth))) : null;
+    return {
+      cliente: cid, nombre: c.nombre || pc?.nombre || `Cliente ${cid}`, codigo: c.codigo || null, clasificacion: c.clasificacion || null,
+      inactivo: c.inactivo == null ? null : !!c.inactivo,
+      servicios: serv, contratado, mensualFacturada, facturado, meses: meses.length, ultimoMes: meses[meses.length - 1] || null,
+      otrosFacturado: pc ? r2(pc.bruto - facturado) : 0,
+      diferencia: contratado != null && mensualFacturada != null ? r2(mensualFacturada - contratado) : null,
+      origen: serv.length ? 'Ficha del cliente' : 'Estimado por clasificación',
+      porValidar: porValidar.has(cid),
+    };
+  }).sort((a, b) => (b.contratado ?? b.mensualFacturada ?? 0) - (a.contratado ?? a.mensualFacturada ?? 0) || String(a.nombre).localeCompare(String(b.nombre)));
+  const conContrato = monDetalle.filter((d) => d.contratado > 0 && !d.inactivo);
+  const monitoreo = {
+    conFicha: contratos.size > 0,
+    contratadoMensual: r2(conContrato.reduce((a, d) => a + d.contratado, 0)),
+    clientesContrato: conContrato.length,
+    sinFacturar: conContrato.filter((d) => !d.meses).length,
+    precios: distribution(conContrato.map((d) => d.contratado)),
+    porMes: mesesAll.map((m) => {
+      const l = segs.filter((i) => i.mes === m && isMonitoring(i));
+      return { mes: m, monitoreo: r2(l.reduce((a, i) => a + i.bruto, 0)), clientes: new Set(l.map((i) => i.cliente)).size };
+    }),
+    detalle: monDetalle,
+  };
   const recurrente = brutoCat((i) => CATEGORIES[catOf(i)]?.recurrente);
   const top10 = porCliente.slice(0, 10);
   const top10Bruto = top10.reduce((a, c) => a + c.bruto, 0);
@@ -394,7 +520,9 @@ function analyze({ facturas = [], clientes = [], lineas = null, desde = null, ha
       recurrenteEstimado: recurrente,
       extraordinarioEstimado: r2(totalBruto - recurrente),
       monitoreoEstimado: brutoCat(isMonitoring),
-      clientesMonitoreo: new Set(invoices.filter(isMonitoring).map((i) => i.cliente)).size,
+      clientesMonitoreo: new Set(segs.filter(isMonitoring).map((i) => i.cliente)).size,
+      monitoreoContratadoMensual: monitoreo.contratadoMensual,
+      clientesConContrato: monitoreo.clientesContrato,
       mensualidadMonitoreoMediana: r2(segMedian),
       clientesPorValidar: porValidar.size,
       clientesRecurrentes: freqCount('recurrente'),
@@ -410,12 +538,13 @@ function analyze({ facturas = [], clientes = [], lineas = null, desde = null, ha
     porLinea,
     porCliente,
     porCategoria,
+    monitoreo,
     porDescripcion,
     calidad,
   };
 }
 
-module.exports = { CATEGORIES, classifyConcept, categoryFromClient, invoiceCategory, exclusionFor, frequencyOf, estimateTariffs, distribution, median, analyze, fold };
+module.exports = { CATEGORIES, classifyConcept, categoryFromClient, invoiceCategory, exclusionFor, frequencyOf, estimateTariffs, distribution, median, analyze, fold, splitInvoice, normalizeContracts };
 
 // ── Acceso ──
 // Por defecto lo ven todos los usuarios de la intranet. El super administrador
