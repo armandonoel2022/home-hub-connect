@@ -132,14 +132,14 @@ async function discover() {
 /** Servicios contratados por cliente (pestaña «Servicios» del cliente en Adonis). Solo lectura. */
 async function loadServicios() {
   const t = await tableExists('ClienteServicio');
-  if (!t) return null;
+  if (!t) return { rows: null, tablas: [], motivo: 'la tabla dbo.ClienteServicio no existe en la base SafeOne que lee la intranet' };
   const sc = await columns(t);
   const S = {
     cliente: lib.pickColumn(sc, ['Cliente']), articulo: lib.pickColumn(sc, ['Articulo', 'Servicio']),
     desc: lib.pickColumn(sc, ['Descripcion']), cantidad: lib.pickColumn(sc, ['Cantidad']), precio: lib.pickColumn(sc, ['Precio']),
     inicio: lib.pickColumn(sc, ['FechaInicio']), fin: lib.pickColumn(sc, ['FechaFin']), gc: lib.pickColumn(sc, ['GCRecord']),
   };
-  if (!S.cliente || !S.precio) return null;
+  if (!S.cliente || !S.precio) return { rows: null, tablas: [t], motivo: `dbo.ClienteServicio no tiene las columnas Cliente y Precio (tiene: ${sc.map((c) => c.name).join(', ')})` };
   let art = null;
   if (S.articulo) {
     const fk = await fkTarget(t, S.articulo);
@@ -159,7 +159,7 @@ async function loadServicios() {
     FROM dbo.${bracket(t)} s
     ${art ? `LEFT JOIN dbo.${bracket(art.tabla)} a ON a.${bracket(art.columna)} = s.${bracket(S.articulo)}` : ''}
     ${S.gc ? `WHERE s.${bracket(S.gc)} IS NULL` : ''}`);
-  return { rows, tablas: [t, ...(art ? [art.tabla] : [])] };
+  return { rows, tablas: [t, ...(art ? [art.tabla] : [])], motivo: rows.length ? null : 'dbo.ClienteServicio no tiene registros activos' };
 }
 
 function facturaWhere(F, alias = 'f') {
@@ -212,10 +212,15 @@ async function load(desde, hasta) {
   try { servicios = await loadServicios(); } catch (e) { serviciosError = e.message; console.error('[billing-analysis] ClienteServicio:', e.message); }
 
   const data = lib.analyze({ facturas, clientes, lineas, servicios: servicios ? servicios.rows : null, desde, hasta });
+  const conMonitoreo = data.monitoreo ? data.monitoreo.conFicha : false;
   data.fuente = {
     base: 'SafeOne (solo lectura)',
     tablas: [s.fTable, s.cTable, ...(clasJoin ? [clasJoin.tabla] : []), ...(L ? [L.tabla] : []), ...(L?.art ? [L.art.tabla] : []), ...(servicios ? servicios.tablas : [])],
-    servicios: servicios ? { filas: servicios.rows.length } : null, serviciosError,
+    servicios: servicios && servicios.rows ? { filas: servicios.rows.length } : null, serviciosError,
+    serviciosEstado: serviciosError ? `error al leer dbo.ClienteServicio: ${serviciosError}`
+      : servicios && servicios.motivo ? servicios.motivo
+      : !conMonitoreo ? `se leyeron ${servicios.rows.length} servicios de dbo.ClienteServicio, pero ninguno se reconoce como monitoreo`
+      : `ficha leída: ${servicios.rows.length} servicios`,
     columnasFactura: F, columnasCliente: C, lineas: lineasInfo,
     leidoEn: new Date().toISOString(),
   };

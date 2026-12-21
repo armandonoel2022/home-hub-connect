@@ -294,7 +294,7 @@ export default function BillingAnalysis() {
                     <Info className="h-4 w-4 shrink-0" />
                     {r.monitoreo.conFicha
                       ? "El monitoreo contratado sale de la pestaña «Servicios» de cada cliente en Adonis (cantidad × precio). De cada factura mensual solo ese importe cuenta como monitoreo; el resto queda en su otra línea. Los clientes sin servicio en su ficha se estiman por su clasificación."
-                      : `No se encontró la ficha de servicios de los clientes${r.fuente?.serviciosError ? ` (${r.fuente.serviciosError})` : ""}; el monitoreo se estima por la clasificación del cliente y puede incluir otros servicios.`}
+                      : `No se pudo usar la ficha de servicios de los clientes. Motivo: ${r.fuente?.serviciosEstado ?? "el servidor no lo informa; falta copiar backend/routes/billing-analysis.js al servidor y reiniciarlo"}. Mientras tanto el monitoreo se estima por la clasificación del cliente y puede incluir otros servicios.`}
                   </p>
                   <div className="rounded-2xl border bg-card p-4">
                     <h2 className="mb-3 font-heading text-sm font-bold">Monitoreo facturado por mes</h2>
