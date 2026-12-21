@@ -48,7 +48,7 @@ export interface BillingReport {
   monitoreo?: BillingMonitoring;
   porDescripcion: BillingLineGroup[] | null;
   calidad: { tipo: string; detalle: string; ref: string | null }[];
-  fuente?: { base: string; tablas: string[]; lineas: { tabla: string; filas: number; recortado: boolean } | null; servicios?: { filas: number } | null; serviciosError?: string | null; serviciosEstado?: string; leidoEn: string };
+  fuente?: { base: string; tablas: string[]; lineas: { tabla: string; filas: number; recortado: boolean } | null; servicios?: { filas: number } | null; serviciosError?: string | null; serviciosEstado?: string; serviciosEnlace?: { base: string; total: number; enlazados: number; porRnc: number; porNombre: number; sinCoincidencia: { nombre: string | null; rnc: string | null }[] } | null; leidoEn: string };
   cache?: boolean;
 }
 export interface BillingAccess { restringido: boolean; emails: string[]; puedeEditar: boolean }

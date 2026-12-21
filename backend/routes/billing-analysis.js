@@ -13,6 +13,7 @@
 const express = require('express');
 const auth = require('../middleware/auth');
 const sql = require('../config/sqlServerSafeOne');
+const general = require('../config/sqlServer'); // gSafeOne: solo se usa query() (SELECT) para la ficha de servicios
 const lib = require('../lib/billingAnalysis');
 const { bracket } = require('../lib/safeoneExplorer');
 const { readData, writeData } = require('../config/database');
@@ -32,19 +33,19 @@ router.use(auth, (req, res, next) => {
   next();
 });
 
-async function columns(table) {
-  const rows = await sql.query(
+async function columns(table, db = sql) {
+  const rows = await db.query(
     `SELECT c.name, ty.name AS tipo FROM sys.columns c JOIN sys.types ty ON ty.user_type_id = c.user_type_id WHERE c.object_id = OBJECT_ID(@t)`,
     { t: `dbo.${table}` });
   return rows.map((r) => r.name);
 }
-async function tableExists(table) {
-  const rows = await sql.query(`SELECT name FROM sys.tables WHERE name = @t AND SCHEMA_NAME(schema_id) = 'dbo'`, { t: table });
+async function tableExists(table, db = sql) {
+  const rows = await db.query(`SELECT name FROM sys.tables WHERE name = @t AND SCHEMA_NAME(schema_id) = 'dbo'`, { t: table });
   return rows[0]?.name || null;
 }
 /** Tabla y columna a la que apunta una FK (si existe). */
-async function fkTarget(table, column) {
-  const rows = await sql.query(`
+async function fkTarget(table, column, db = sql) {
+  const rows = await db.query(`
     SELECT OBJECT_NAME(f.referenced_object_id) AS tabla, COL_NAME(fc.referenced_object_id, fc.referenced_column_id) AS columna
     FROM sys.foreign_keys f JOIN sys.foreign_key_columns fc ON fc.constraint_object_id = f.object_id
     WHERE f.parent_object_id = OBJECT_ID(@t) AND COL_NAME(fc.parent_object_id, fc.parent_column_id) = @c`,
@@ -129,37 +130,65 @@ async function discover() {
   return { fTable, cTable, F, C, clasJoin, L };
 }
 
-/** Servicios contratados por cliente (pestaña «Servicios» del cliente en Adonis). Solo lectura. */
-async function loadServicios() {
-  const t = await tableExists('ClienteServicio');
-  if (!t) return { rows: null, tablas: [], motivo: 'la tabla dbo.ClienteServicio no existe en la base SafeOne que lee la intranet' };
-  const sc = await columns(t);
+/**
+ * Servicios contratados por cliente (pestaña «Servicios» del cliente). Solo lectura.
+ * La ficha puede estar en SafeOne o en gSafeOne (GENERAL); cuando está en gSafeOne los OID de
+ * cliente son de esa base, por eso se traen RNC y nombre para enlazarlos con los clientes de SafeOne.
+ */
+async function readServicios(db, base) {
+  const t = await tableExists('ClienteServicio', db);
+  if (!t) return { rows: null, tablas: [], motivo: `la tabla dbo.ClienteServicio no existe en ${base}` };
+  const sc = await columns(t, db);
   const S = {
     cliente: lib.pickColumn(sc, ['Cliente']), articulo: lib.pickColumn(sc, ['Articulo', 'Servicio']),
     desc: lib.pickColumn(sc, ['Descripcion']), cantidad: lib.pickColumn(sc, ['Cantidad']), precio: lib.pickColumn(sc, ['Precio']),
     inicio: lib.pickColumn(sc, ['FechaInicio']), fin: lib.pickColumn(sc, ['FechaFin']), gc: lib.pickColumn(sc, ['GCRecord']),
   };
-  if (!S.cliente || !S.precio) return { rows: null, tablas: [t], motivo: `dbo.ClienteServicio no tiene las columnas Cliente y Precio (tiene: ${sc.map((c) => c.name).join(', ')})` };
+  if (!S.cliente || !S.precio) return { rows: null, tablas: [t], motivo: `dbo.ClienteServicio (${base}) no tiene las columnas Cliente y Precio (tiene: ${sc.join(', ')})` };
   let art = null;
   if (S.articulo) {
-    const fk = await fkTarget(t, S.articulo);
-    const target = fk || ((await tableExists('Articulo')) ? { tabla: 'Articulo', columna: 'OID' } : null);
+    const fk = await fkTarget(t, S.articulo, db);
+    const target = fk || ((await tableExists('Articulo', db)) ? { tabla: 'Articulo', columna: 'OID' } : null);
     if (target) {
-      const ac = await columns(target.tabla);
+      const ac = await columns(target.tabla, db);
       const d = lib.pickColumn(ac, ['Descripcion', 'Nombre']);
       const key = lib.pickColumn(ac, [target.columna]);
       if (d && key) art = { tabla: target.tabla, columna: key, desc: d };
     }
   }
+  // Datos del cliente en la misma base, para enlazar por RNC o nombre.
+  let cli = null;
+  const cTable = await tableExists('Cliente', db);
+  if (cTable) {
+    const cc = await columns(cTable, db);
+    const oid = lib.pickColumn(cc, ['OID']);
+    if (oid) cli = { tabla: cTable, oid, nombre: lib.pickColumn(cc, ['Nombre', 'RazonSocial']), rnc: lib.pickColumn(cc, ['TaxId', 'RNC', 'Cedula']), codigo: lib.pickColumn(cc, ['Codigo']) };
+  }
   const col = (expr, as) => (expr ? `${expr} AS ${bracket(as)}` : `NULL AS ${bracket(as)}`);
   const sx = (k) => (S[k] ? `s.${bracket(S[k])}` : null);
-  const rows = await sql.query(`
+  const kx = (k) => (cli && cli[k] ? `k.${bracket(cli[k])}` : null);
+  const rows = await db.query(`
     SELECT ${[col(sx('cliente'), 'cliente'), col(art ? `a.${bracket(art.desc)}` : null, 'articulo'), col(sx('desc'), 'descripcion'),
-      col(sx('cantidad'), 'cantidad'), col(sx('precio'), 'precio'), col(sx('inicio'), 'inicio'), col(sx('fin'), 'fin')].join(', ')}
+      col(sx('cantidad'), 'cantidad'), col(sx('precio'), 'precio'), col(sx('inicio'), 'inicio'), col(sx('fin'), 'fin'),
+      col(kx('nombre'), 'clienteNombre'), col(kx('rnc'), 'clienteRnc'), col(kx('codigo'), 'clienteCodigo')].join(', ')}
     FROM dbo.${bracket(t)} s
     ${art ? `LEFT JOIN dbo.${bracket(art.tabla)} a ON a.${bracket(art.columna)} = s.${bracket(S.articulo)}` : ''}
+    ${cli ? `LEFT JOIN dbo.${bracket(cli.tabla)} k ON k.${bracket(cli.oid)} = s.${bracket(S.cliente)}` : ''}
     ${S.gc ? `WHERE s.${bracket(S.gc)} IS NULL` : ''}`);
-  return { rows, tablas: [t, ...(art ? [art.tabla] : [])], motivo: rows.length ? null : 'dbo.ClienteServicio no tiene registros activos' };
+  return { rows, tablas: [`${t} (${base})`, ...(art ? [art.tabla] : [])], motivo: rows.length ? null : `dbo.ClienteServicio (${base}) no tiene registros activos` };
+}
+
+async function loadServicios() {
+  const propia = await readServicios(sql, 'SafeOne');
+  if (propia.rows && propia.rows.length) return { ...propia, base: 'SafeOne' };
+  if (!general.isConfigured()) return { ...propia, motivo: `${propia.motivo}, y la conexión a gSafeOne no está configurada` };
+  try {
+    const otra = await readServicios(general, 'gSafeOne');
+    if (otra.rows && otra.rows.length) return { ...otra, base: 'gSafeOne', enlazar: true };
+    return { ...otra, motivo: `${propia.motivo}; ${otra.motivo}` };
+  } catch (e) {
+    return { ...propia, motivo: `${propia.motivo}; error al leerla en gSafeOne: ${e.message}` };
+  }
 }
 
 function facturaWhere(F, alias = 'f') {
@@ -211,16 +240,25 @@ async function load(desde, hasta) {
   let serviciosError = null;
   try { servicios = await loadServicios(); } catch (e) { serviciosError = e.message; console.error('[billing-analysis] ClienteServicio:', e.message); }
 
+  // Ficha leída de gSafeOne: sus OID de cliente no son los de SafeOne, se enlazan por RNC o nombre.
+  let enlace = null;
+  if (servicios && servicios.rows && servicios.enlazar) {
+    enlace = lib.linkContractClients(servicios.rows, clientes);
+    servicios.rows = enlace.rows;
+  }
+
   const data = lib.analyze({ facturas, clientes, lineas, servicios: servicios ? servicios.rows : null, desde, hasta });
   const conMonitoreo = data.monitoreo ? data.monitoreo.conFicha : false;
   data.fuente = {
-    base: 'SafeOne (solo lectura)',
+    base: servicios && servicios.enlazar ? 'SafeOne + ficha de servicios de gSafeOne (solo lectura)' : 'SafeOne (solo lectura)',
     tablas: [s.fTable, s.cTable, ...(clasJoin ? [clasJoin.tabla] : []), ...(L ? [L.tabla] : []), ...(L?.art ? [L.art.tabla] : []), ...(servicios ? servicios.tablas : [])],
     servicios: servicios && servicios.rows ? { filas: servicios.rows.length } : null, serviciosError,
     serviciosEstado: serviciosError ? `error al leer dbo.ClienteServicio: ${serviciosError}`
       : servicios && servicios.motivo ? servicios.motivo
-      : !conMonitoreo ? `se leyeron ${servicios.rows.length} servicios de dbo.ClienteServicio, pero ninguno se reconoce como monitoreo`
-      : `ficha leída: ${servicios.rows.length} servicios`,
+      : enlace && !enlace.rows.length ? `se leyeron ${enlace.total} servicios en gSafeOne, pero ningún cliente coincide por RNC o nombre con los clientes de SafeOne`
+      : !conMonitoreo ? `se leyeron ${servicios.rows.length} servicios de dbo.ClienteServicio (${servicios.base}), pero ninguno se reconoce como monitoreo`
+      : `ficha leída de ${servicios.base}: ${servicios.rows.length} servicios`,
+    serviciosEnlace: enlace ? { base: servicios.base, total: enlace.total, enlazados: enlace.rows.length, porRnc: enlace.porRnc, porNombre: enlace.porNombre, sinCoincidencia: enlace.sinCoincidencia } : null,
     columnasFactura: F, columnasCliente: C, lineas: lineasInfo,
     leidoEn: new Date().toISOString(),
   };

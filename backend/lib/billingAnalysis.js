@@ -190,10 +190,52 @@ function normalizeContracts(servicios) {
       articulo, descripcion, cantidad: cantidad == null ? 1 : cantidad, precio: r2(precio),
       importe: r2(precio * (cantidad == null ? 1 : cantidad)),
       inicio: inicio ? isoDay(inicio) : null, fin: fin ? isoDay(fin) : null,
-      categoria: classifyConcept(`${articulo} ${descripcion}`).categoria,
+      // El artículo manda: un adicional al plan («Contacto magnético…») bajo «Servicios de Monitoreo Alarmas» es monitoreo.
+      categoria: classifyConcept(articulo).categoria === 'monitoreo' ? 'monitoreo' : classifyConcept(`${articulo} ${descripcion}`).categoria,
     });
   }
   return map;
+}
+/**
+ * Enlaza servicios leídos de otra base (gSafeOne) con los clientes de SafeOne.
+ * Los OID no coinciden entre bases: se usa el RNC y, si no, el nombre exacto (sin acentos ni signos).
+ * Un RNC o nombre repetido en SafeOne no se enlaza: es ambiguo y no se adivina.
+ * @param rows     { cliente, clienteNombre, clienteRnc, ... }
+ * @param clientes { oid, nombre, rnc }
+ */
+function linkContractClients(rows, clientes) {
+  const digits = (v) => String(v == null ? '' : v).replace(/\D/g, '');
+  const index = (keyOf) => {
+    const m = new Map();
+    for (const c of clientes || []) {
+      const k = keyOf(c);
+      if (!k) continue;
+      m.set(k, m.has(k) ? null : c.oid); // null = repetido
+    }
+    return m;
+  };
+  const byRnc = index((c) => digits(c.rnc));
+  const byName = index((c) => fold(c.nombre));
+  const out = [];
+  const sin = new Map();
+  let porRnc = 0, porNombre = 0;
+  for (const r of rows || []) {
+    const rnc = digits(r.clienteRnc);
+    let oid = rnc ? byRnc.get(rnc) : null;
+    if (oid != null) porRnc += 1;
+    else {
+      const n = fold(r.clienteNombre);
+      oid = n ? byName.get(n) : null;
+      if (oid != null) porNombre += 1;
+    }
+    if (oid == null) {
+      const k = String(r.cliente);
+      if (!sin.has(k)) sin.set(k, { nombre: r.clienteNombre || null, rnc: r.clienteRnc || null });
+      continue;
+    }
+    out.push({ ...r, cliente: oid });
+  }
+  return { rows: out, total: (rows || []).length, porRnc, porNombre, sinCoincidencia: [...sin.values()] };
 }
 /** ¿El servicio estaba vigente en ese mes (YYYY-MM)? */
 function contractActiveIn(s, mes) {
@@ -544,7 +586,7 @@ function analyze({ facturas = [], clientes = [], lineas = null, servicios = null
   };
 }
 
-module.exports = { CATEGORIES, classifyConcept, categoryFromClient, invoiceCategory, exclusionFor, frequencyOf, estimateTariffs, distribution, median, analyze, fold, splitInvoice, normalizeContracts };
+module.exports = { CATEGORIES, classifyConcept, categoryFromClient, invoiceCategory, exclusionFor, frequencyOf, estimateTariffs, distribution, median, analyze, fold, splitInvoice, normalizeContracts, linkContractClients };
 
 // ── Acceso ──
 // Por defecto lo ven todos los usuarios de la intranet. El super administrador

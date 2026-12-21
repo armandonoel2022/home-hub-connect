@@ -127,6 +127,39 @@ describe("monitoreo separado con la ficha de servicios del cliente", () => {
   });
 });
 
+describe("ficha de servicios leída de gSafeOne se enlaza con los clientes de SafeOne", () => {
+  const clientes = [
+    { oid: 10, nombre: "José Armenteros y Co.", rnc: "101-00123-4" },
+    { oid: 11, nombre: "Ferretería Unión", rnc: null },
+    { oid: 12, nombre: "Colmado Repetido", rnc: null },
+    { oid: 13, nombre: "Colmado Repetido", rnc: null },
+  ];
+  const fila = (cliente: number, clienteNombre: string, clienteRnc: string | null) =>
+    ({ cliente, clienteNombre, clienteRnc, articulo: "Servicios de Monitoreo Alarmas", descripcion: "Servicio Monitoreo Alarma", cantidad: 1, precio: 1440 });
+
+  it("enlaza por RNC aunque el OID y el formato sean distintos", () => {
+    const r = b.linkContractClients([fila(900, "JOSE ARMENTEROS & CO", "101001234")], clientes);
+    expect(r.rows[0].cliente).toBe(10);
+    expect(r.porRnc).toBe(1);
+  });
+  it("sin RNC enlaza por nombre exacto sin acentos ni mayúsculas", () => {
+    const r = b.linkContractClients([fila(901, "FERRETERIA UNION", null)], clientes);
+    expect(r.rows[0].cliente).toBe(11);
+    expect(r.porNombre).toBe(1);
+  });
+  it("no adivina: nombre repetido o desconocido queda sin coincidencia", () => {
+    const r = b.linkContractClients([fila(902, "Colmado Repetido", null), fila(903, "Cliente Nuevo", "999")], clientes);
+    expect(r.rows).toHaveLength(0);
+    expect(r.sinCoincidencia.map((x: { nombre: string }) => x.nombre)).toEqual(["Colmado Repetido", "Cliente Nuevo"]);
+  });
+  it("los nombres de servicio reales de gSafeOne se reconocen como monitoreo", () => {
+    for (const d of ["Servicio Monitoreo y Alarma", "Plan Sistema De Alarma", "Contacto Magnetico Rolling Door   (Adicional al Plan)"]) {
+      const m = b.normalizeContracts([{ cliente: 1, articulo: "Servicios de Monitoreo Alarmas", descripcion: d, cantidad: 1, precio: 100 }]);
+      expect(m.get("1")[0].categoria).toBe("monitoreo");
+    }
+  });
+});
+
 describe("acceso al análisis de facturación", () => {
   it("por defecto lo ve cualquier usuario de la intranet", () => {
     expect(b.canViewBilling({ email: "agente@safeone.com.do" }, { restringido: false, emails: [] })).toBe(true);
